@@ -24,6 +24,24 @@ const DEFAULT_REPOSITORIES = [
   'component-usage',
   'packout',
   'wip-operations',
+  // Added after scanning every repository in the project: each has at least 5
+  // pull requests completed against the configured release branches in the last
+  // 90 days. Repositories with no recent release activity are left out because
+  // each tracked repository adds ADO requests to every refresh.
+  'ui',
+  'mms-wip-database',
+  'configuration',
+  'rma',
+  'rma-agent',
+  'erp-integration',
+  'planned-order',
+  'genealogy',
+  'oba',
+  'custom-sqldatabase',
+  'mendix-api',
+  'api-external',
+  'mms-document-service',
+  'data-extraction-api',
 ] as const;
 
 /**
