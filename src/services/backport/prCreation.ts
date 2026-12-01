@@ -1,4 +1,5 @@
 import { createLogger } from '@/lib/logging/logger';
+import { PR_DESCRIPTION_MAX_LENGTH } from '@/lib/validation/settings';
 import type { AdoClient } from '@/services/ado/client';
 import {
   createPullRequest,
@@ -123,7 +124,26 @@ export async function createBackportPullRequest(
   };
 
   const title = renderTemplate(input.templates.title, vars).slice(0, 400);
-  const description = renderTemplate(input.templates.description, vars);
+
+  /*
+   * The description is clamped rather than sent as-is.
+   *
+   * Azure DevOps refuses a description over 4000 characters, and by then the
+   * backport branch has already been pushed - so the failure would leave a
+   * branch on the remote with no pull request and nothing to review. The
+   * team's review checklist is 3,869 characters of the budget on its own, so
+   * the headroom is thin enough that a long branch name or an edited template
+   * can cross the line.
+   */
+  const fullDescription = renderTemplate(input.templates.description, vars);
+  const description = clampDescription(fullDescription);
+  if (description.length < fullDescription.length) {
+    warnings.push(
+      `The description rendered to ${fullDescription.length} characters and was cut to the ` +
+      `${PR_DESCRIPTION_MAX_LENGTH} Azure DevOps allows. Shorten the template on the ` +
+      'settings page so nothing is lost.',
+    );
+  }
 
   const reviewerIds = new Set<string>(input.reviewers.fixedIds);
   if (input.reviewers.copyFromOriginal) {
@@ -224,6 +244,34 @@ export async function createBackportPullRequest(
  */
 const VERSION_SEGMENT = /^\s*v?\d+\.\d+/;
 const MAX_PREFIX_SEGMENTS = 3;
+
+/**
+ * Cuts an over-long description to the Azure DevOps limit.
+ *
+ * Cuts on a line boundary when there is one nearby, because the description is
+ * a markdown checklist and ending mid-item renders as a broken line. A notice
+ * is appended so a reader can tell the text was cut rather than written that
+ * way, and the notice is counted within the limit rather than added to it.
+ */
+const TRUNCATION_NOTICE = '\n\n_Description truncated to fit Azure DevOps._';
+
+export function clampDescription(
+  description: string,
+  limit = PR_DESCRIPTION_MAX_LENGTH,
+): string {
+  if (description.length <= limit) return description;
+
+  const budget = limit - TRUNCATION_NOTICE.length;
+  // A pathologically small limit leaves no room for the notice; a hard cut is
+  // then the only option.
+  if (budget <= 0) return description.slice(0, limit);
+
+  const cut = description.slice(0, budget);
+  const lastNewline = cut.lastIndexOf('\n');
+  const body = lastNewline > budget - 200 ? cut.slice(0, lastNewline) : cut;
+
+  return `${body.trimEnd()}${TRUNCATION_NOTICE}`;
+}
 
 export function stripExistingVersionTag(title: string): string {
   const parts = title.split('|');

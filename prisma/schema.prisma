@@ -62,6 +62,11 @@ model AppConfig {
 
   /// "Cherry-Pick" is a deliberate marker the team reads, not noise.
   prTitleTemplate String @default("Cherry-Pick | {repo} | {targetVersion} | {originalTitle}")
+  /// Seeded from DEFAULT_PR_DESCRIPTION_TEMPLATE in
+  /// src/services/backport/prDescription.ts, which carries the team's 50-line
+  /// review checklist; a checklist of that size does not belong in a Prisma
+  /// string literal. The literal below is only the fallback for a row created
+  /// without going through bootstrap, and bootstrap replaces it on next start.
   prDescriptionTemplate  String @default("Backport of !{prId} from `{sourceBranch}` to `{targetBranch}`.\n\nCherry-picked `{pickSha}`.\n\n_Created by Release Backport Manager._")
 
   /// Target branches enforce "minimum 1 non-creator reviewer", so a backport PR
