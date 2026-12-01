@@ -12,8 +12,17 @@ import type { MatrixResult } from '@/services/backport/matrix';
 
 export interface BackportJobSpec {
   repository: string;
+  /**
+   * The pull request to cherry-pick from, which is not always the fix's origin:
+   * a .0 release is taken from its own version's PRE. Decided per cell in
+   * sourceSelection.ts.
+   */
   pullRequestId: number;
   targetBranch: string;
+  /** Release the commit is taken from. Display only. */
+  sourceBranch: string;
+  /** False when the source is an intermediate release. Display only. */
+  sourceIsOrigin: boolean;
   /** Display only. */
   bugTitle: string;
   workItemId: number | null;
@@ -36,8 +45,10 @@ export function planJobs(matrix: MatrixResult, selected: ReadonlySet<string>): B
         if (!cell.expected || cell.isOrigin || !cell.actionable) continue;
         jobs.push({
           repository: fix.repositoryName,
-          pullRequestId: fix.originPullRequestId,
+          pullRequestId: cell.pickFromPullRequestId,
           targetBranch: cell.branchName,
+          sourceBranch: cell.pickFromBranch,
+          sourceIsOrigin: cell.pickFromIsOrigin,
           bugTitle: bug.title,
           workItemId: bug.workItemId,
         });

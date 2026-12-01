@@ -66,28 +66,28 @@ export function DetailDrawer({
   const descriptor = describeStatus(cell.status);
   const [report, setReport] = useState<DryRunReport | null>(null);
 
+  // What will actually be applied to this release. Falls back to the fix's own
+  // merge commit only when the cell carries none, e.g. an inert column.
+  const pickSha = cell.pickFromCommitSha ?? fix.lastMergeCommitSha;
+
   const prUrl = (pullRequestId: number) =>
     pullRequestUrl(orgUrl, project, fix.repositoryName, pullRequestId);
 
   const run = useMutation({
     mutationFn: async (mode: 'rehearse' | 'execute') => {
+      /*
+       * The source is the cell's, not the fix's: a .0 release is cherry-picked
+       * from its own version's PRE, so the same fix uses a different pull
+       * request per target. See services/backport/sourceSelection.ts.
+       */
+      const item = {
+        repository: fix.repositoryName,
+        pullRequestId: cell.pickFromPullRequestId,
+        targetBranch: cell.branchName,
+      };
+
       const body =
-        mode === 'execute'
-          ? {
-            confirm: 'create-pull-requests',
-            items: [
-              {
-                repository: fix.repositoryName,
-                pullRequestId: fix.originPullRequestId,
-                targetBranch: cell.branchName,
-              },
-            ],
-          }
-          : {
-            repository: fix.repositoryName,
-            pullRequestId: fix.originPullRequestId,
-            targetBranch: cell.branchName,
-          };
+        mode === 'execute' ? { confirm: 'create-pull-requests', items: [item] } : item;
 
       const response = await fetch(
         mode === 'execute' ? '/api/backport/execute' : '/api/backport/dry-run',
@@ -190,13 +190,43 @@ export function DetailDrawer({
             />
             <Row label="Source branch" value={fix.sourceBranch} mono />
             {fix.mergeStrategy ? <Row label="Merged by" value={fix.mergeStrategy} /> : null}
-            {fix.lastMergeCommitSha ? (
+
+            {/*
+              Stated explicitly whenever the pick does not come from the
+              original fix. The grid gives no other hint that this release is
+              taken from its own version's PRE, and it changes which diff lands.
+            */}
+            {cell.pickFromIsOrigin ? null : (
+              <Row
+                label="Picking from"
+                value={
+                  <span title={cell.pickFromReason}>
+                    {prUrl(cell.pickFromPullRequestId) ? (
+                      <a
+                        href={prUrl(cell.pickFromPullRequestId)!}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-primary hover:underline"
+                      >
+                        !{cell.pickFromPullRequestId}
+                        <ExternalLink className="size-3" aria-hidden />
+                      </a>
+                    ) : (
+                      `!${cell.pickFromPullRequestId}`
+                    )}
+                    <span className="ml-1 font-mono text-xs">on {cell.pickFromBranch}</span>
+                  </span>
+                }
+              />
+            )}
+
+            {pickSha ? (
               <Row
                 label="Commit to pick"
                 value={
                   <span className="inline-flex items-center gap-1 font-mono">
                     <GitCommitHorizontal className="size-3" aria-hidden />
-                    {fix.lastMergeCommitSha.slice(0, 10)}
+                    {pickSha.slice(0, 10)}
                   </span>
                 }
               />
@@ -256,7 +286,7 @@ export function DetailDrawer({
           ) : null}
 
           {cell.status === 'CONFLICT' ? (
-            <ConflictHelp fix={fix} cell={cell} />
+            <ConflictHelp cell={cell} pickSha={pickSha} />
           ) : null}
 
           {report ? <RehearsalResult report={report} /> : null}
@@ -303,8 +333,10 @@ export function DetailDrawer({
   );
 }
 
-function ConflictHelp({ fix, cell }: { fix: MatrixFix; cell: MatrixCell }) {
-  const sha = fix.lastMergeCommitSha?.slice(0, 12) ?? '<commit>';
+function ConflictHelp({ cell, pickSha }: { cell: MatrixCell; pickSha: string | null }) {
+  // The commit of this cell's source release, so the commands finish the same
+  // job the engine attempted rather than replaying the original fix.
+  const sha = pickSha?.slice(0, 12) ?? '<commit>';
   return (
     <Callout tone="status-conflict" icon={<AlertTriangle className="size-3.5" aria-hidden />}>
       <p className="font-medium">This cherry-pick conflicts and needs a human.</p>

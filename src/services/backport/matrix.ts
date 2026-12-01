@@ -12,6 +12,7 @@ import {
   ROW_CATEGORIES,
   type RowCategory,
 } from '@/types/backport/category';
+import { chooseCherryPickSource } from '@/services/backport/sourceSelection';
 import { describeStatus, isBackportStatus, type MatrixCellStatus } from '@/types/backport/status';
 
 /**
@@ -57,6 +58,18 @@ export interface MatrixCell {
    * repository, or it precedes the fix's origin. Inert, and excluded from counts.
    */
   expected: boolean;
+
+  /*
+   * Where this cell's cherry-pick comes from. Per cell, not per fix: a .0
+   * release is picked from its own version's PRE, so one fix can have a
+   * different source for each target. See sourceSelection.ts.
+   */
+  pickFromPullRequestId: number;
+  pickFromBranch: string;
+  pickFromCommitSha: string | null;
+  /** False when the source is an intermediate release rather than the origin. */
+  pickFromIsOrigin: boolean;
+  pickFromReason: string;
 }
 
 /** One repository's fix for a bug. This is the unit a backport job acts on. */
@@ -314,13 +327,45 @@ export async function buildMatrix(options: BuildMatrixOptions): Promise<MatrixRe
 
     const originOrder = branchOrder.get(originPr.targetBranch) ?? 0;
 
+    /*
+     * Every pull request of this fix, as a possible pick source. Ordered
+     * oldest first by the query above, which chooseCherryPickSource relies on
+     * to prefer the most recent one when a release has several.
+     */
+    const sourceCandidates = prs.map((pr) => ({
+      pullRequestId: pr.pullRequestId,
+      targetBranch: pr.targetBranch,
+      pickable: pr.status === 'completed' && pr.lastMergeCommitSha !== null,
+      commitSha: pr.lastMergeCommitSha,
+    }));
+
     const cells = columns.map<MatrixCell>((column) => {
       const branchExists = existing.has(column.branchName);
       const isOrigin = column.branchName === originPr.targetBranch;
       const expected = branchExists && (isOrigin || column.sortOrder > originOrder);
 
+      const source = chooseCherryPickSource({
+        targetBranch: column.branchName,
+        columns,
+        origin: {
+          pullRequestId: originPr.pullRequestId,
+          branchName: originPr.targetBranch,
+          commitSha: originPr.lastMergeCommitSha,
+        },
+        candidates: sourceCandidates,
+      });
+
+      const pickFrom = {
+        pickFromPullRequestId: source.pullRequestId,
+        pickFromBranch: source.branchName,
+        pickFromCommitSha: source.commitSha,
+        pickFromIsOrigin: source.isOrigin,
+        pickFromReason: source.reason,
+      };
+
       if (!expected) {
         return {
+          ...pickFrom,
           branchName: column.branchName,
           status: 'UNAVAILABLE',
           label: branchExists ? 'Before origin' : 'No branch',
@@ -359,9 +404,17 @@ export async function buildMatrix(options: BuildMatrixOptions): Promise<MatrixRe
           confidence: 'strong' as const,
         }));
 
-      const job = jobByKey.get(
-        `${repo.adoRepositoryId}::${originPr.pullRequestId}::${column.branchName}`,
-      );
+      /*
+       * A job is keyed by the pull request it was run from, so the lookup has
+       * to use this cell's source. The origin key is tried as well, because
+       * jobs recorded before the source rule existed were all keyed on the
+       * origin and their status would otherwise disappear from the grid.
+       */
+      const job =
+        jobByKey.get(`${repo.adoRepositoryId}::${source.pullRequestId}::${column.branchName}`) ??
+        jobByKey.get(
+          `${repo.adoRepositoryId}::${originPr.pullRequestId}::${column.branchName}`,
+        );
 
       const resolution = resolveCellStatus({
         branchExists: true,
@@ -374,6 +427,7 @@ export async function buildMatrix(options: BuildMatrixOptions): Promise<MatrixRe
 
       const descriptor = describeStatus(resolution.status);
       return {
+        ...pickFrom,
         branchName: column.branchName,
         status: resolution.status,
         label: isOrigin && resolution.status === 'MERGED' ? 'Origin' : descriptor.label,
