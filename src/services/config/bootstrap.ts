@@ -4,6 +4,10 @@ import { prisma } from '@/lib/prisma/client';
 import { AdoClient } from '@/services/ado/client';
 import { getAuthenticatedIdentity, listRepositories } from '@/services/ado/repositories';
 import { reconcileInterruptedJobs } from '@/services/backport/jobStore';
+import {
+  DEFAULT_PR_DESCRIPTION_TEMPLATE,
+  SUPERSEDED_PR_DESCRIPTION_TEMPLATES,
+} from '@/services/backport/prDescription';
 
 const log = createLogger('bootstrap');
 
@@ -109,6 +113,26 @@ export async function ensureAppConfig(): Promise<void> {
   const existing = await prisma.appConfig.findFirst();
 
   if (existing) {
+    /*
+     * Adopt a new default description template, but only for a team that never
+     * edited theirs.
+     *
+     * The template is a settings field, so overwriting it unconditionally
+     * would throw away a deliberate edit. Comparing against the templates this
+     * tool has shipped tells the two cases apart: an exact match means nobody
+     * has touched it and the newer default - which adds the review checklist
+     * every pull request in this project carries - is strictly better.
+     */
+    if (SUPERSEDED_PR_DESCRIPTION_TEMPLATES.includes(existing.prDescriptionTemplate)) {
+      await prisma.appConfig.update({
+        where: { id: existing.id },
+        data: { prDescriptionTemplate: DEFAULT_PR_DESCRIPTION_TEMPLATE },
+      });
+      log.info('adopted the current default pull request description template', {
+        characters: DEFAULT_PR_DESCRIPTION_TEMPLATE.length,
+      });
+    }
+
     // Backfill the identity for config rows created before the "only my pull
     // requests" filter existed. Without this the filter silently does nothing.
     if (!existing.adoUserId) {
@@ -161,6 +185,9 @@ export async function ensureAppConfig(): Promise<void> {
       adoUserId,
       adoUserDisplayName,
       concurrency: env.BACKPORT_CONCURRENCY,
+      // Owned by prDescription.ts rather than by the schema default: the
+      // checklist is 50 lines, which does not belong in a Prisma literal.
+      prDescriptionTemplate: DEFAULT_PR_DESCRIPTION_TEMPLATE,
     },
   });
   log.info('seeded app config', { committerName, committerEmail });

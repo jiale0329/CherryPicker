@@ -9,6 +9,16 @@ import { z } from 'zod';
  * leak it.
  */
 
+/**
+ * Azure DevOps rejects a pull request whose description exceeds this, so the
+ * limit belongs to the platform rather than to this form. Validating here
+ * turns a failed create - after the branch has already been pushed - into a
+ * message on the settings page.
+ *
+ * https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-requests
+ */
+export const PR_DESCRIPTION_MAX_LENGTH = 4000;
+
 export const settingsUpdateSchema = z
   .object({
     gitExecutable: z.string().min(1).max(500),
@@ -35,7 +45,7 @@ export const settingsUpdateSchema = z
         message: 'Must start with "hotfix/" or "backport/" so the push guard allows it',
       }),
     prTitleTemplate: z.string().min(1).max(400),
-    prDescriptionTemplate: z.string().min(1).max(4000),
+    prDescriptionTemplate: z.string().min(1).max(PR_DESCRIPTION_MAX_LENGTH),
 
     copyReviewersFromOriginal: z.boolean(),
     fixedReviewerIds: z.array(z.string().min(1)).max(20),

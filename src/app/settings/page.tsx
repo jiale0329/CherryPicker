@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { CheckboxRow, Field, TextArea, TextInput } from '@/components/ui/field';
 import { Skeleton } from '@/components/ui/skeleton';
+import { PR_DESCRIPTION_MAX_LENGTH } from '@/lib/validation/settings';
 
 interface SettingsResponse {
   environment: {
@@ -343,12 +344,18 @@ export default function SettingsPage() {
                   onChange={(event) => setDraft({ ...draft, prTitleTemplate: event.target.value })}
                 />
               </Field>
+              {/*
+                The character count is shown because it matters here: the
+                default carries the team's review checklist and sits around
+                3,975 of the 4,000 Azure DevOps allows, so there is little room
+                left and exceeding it fails the save.
+              */}
               <Field
                 label="PR description template"
-                hint="Placeholders: {prId}, {sourceBranch}, {targetBranch}, {pickSha}."
+                hint={`Placeholders: {prId}, {sourceBranch}, {targetBranch}, {pickSha}. ${draft.prDescriptionTemplate.length} of ${PR_DESCRIPTION_MAX_LENGTH} characters Azure DevOps allows, before placeholders expand.`}
               >
                 <TextArea
-                  rows={5}
+                  rows={12}
                   value={draft.prDescriptionTemplate}
                   onChange={(event) =>
                     setDraft({ ...draft, prDescriptionTemplate: event.target.value })

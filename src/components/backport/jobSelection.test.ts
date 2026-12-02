@@ -17,9 +17,11 @@ type CellSpec = {
   expected?: boolean;
   isOrigin?: boolean;
   actionable?: boolean;
+  /** Pull request this cell is picked from, when it is not the fix's origin. */
+  pickFrom?: { pullRequestId: number; branch: string };
 };
 
-function cell(spec: CellSpec): MatrixCell {
+function cell(spec: CellSpec, originPrId: number, originBranch: string): MatrixCell {
   const descriptor = describeStatus(spec.status);
   const expected = spec.expected ?? true;
   const isOrigin = spec.isOrigin ?? false;
@@ -38,6 +40,11 @@ function cell(spec: CellSpec): MatrixCell {
       (expected &&
         !isOrigin &&
         (spec.status === 'NOT_STARTED' || spec.status === 'CONFLICT' || spec.status === 'FAILED')),
+    pickFromPullRequestId: spec.pickFrom?.pullRequestId ?? originPrId,
+    pickFromBranch: spec.pickFrom?.branch ?? originBranch,
+    pickFromCommitSha: 'abc',
+    pickFromIsOrigin: spec.pickFrom === undefined,
+    pickFromReason: 'test fixture',
   };
 }
 
@@ -56,7 +63,9 @@ function fix(repositoryName: string, prId: number, specs: CellSpec[]): MatrixFix
     mergeStrategy: 'squash',
     lastMergeCommitSha: 'abc',
     missingCount: 0,
-    cells: specs.map(cell),
+    cells: specs.map((spec) =>
+      cell(spec, prId, specs.find((s) => s.isOrigin)?.branch ?? specs[0].branch),
+    ),
   };
 }
 
@@ -190,7 +199,37 @@ describe('planJobs', () => {
     expect(jobs[0].pullRequestId).toBe(2);
   });
 
-  it('produces no duplicate (repo, pr, target) triples', () => {
+  /*
+   * The source is the cell's, not the fix's. A 26.5.1.0 job has to run from
+   * the pull request that landed on 26.5.1.PRE, so if this regresses the tool
+   * silently goes back to replaying the original 26.2 diff onto every release.
+   */
+  it('takes each job source from its cell, not from the fix origin', () => {
+    const matrix = matrixOf([
+      bug('wi:1', [
+        fix('packout', 369343, [
+          ORIGIN,
+          { branch: 'release/26.5.1.PRE', status: 'MERGED' },
+          {
+            branch: 'release/26.5.1.0',
+            status: 'NOT_STARTED',
+            pickFrom: { pullRequestId: 384961, branch: 'release/26.5.1.PRE' },
+          },
+        ]),
+      ]),
+    ]);
+
+    const jobs = planJobs(matrix, new Set(['wi:1']));
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]).toMatchObject({
+      targetBranch: 'release/26.5.1.0',
+      pullRequestId: 384961,
+      sourceBranch: 'release/26.5.1.PRE',
+      sourceIsOrigin: false,
+    });
+  });
+
+  it('keeps jobs distinct when two targets share one source', () => {
     const matrix = matrixOf([
       bug('wi:1', [
         fix('packout', 1, [
@@ -217,6 +256,8 @@ const job = (repository: string, prId: number, targetBranch: string) => ({
   repository,
   pullRequestId: prId,
   targetBranch,
+  sourceBranch: 'release/26.2.1.PRE',
+  sourceIsOrigin: true,
   bugTitle: 'a bug',
   workItemId: 1444759,
 });

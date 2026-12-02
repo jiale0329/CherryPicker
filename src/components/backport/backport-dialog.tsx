@@ -207,6 +207,20 @@ export function BackportDialog({
                                   #{job.workItemId}
                                 </span>
                               ) : null}
+                              {/*
+                                Shown only when the pick is not coming from the
+                                fix's origin, because that is the surprising
+                                case and the pull request id above is the one
+                                that will be read.
+                              */}
+                              {job.sourceIsOrigin ? null : (
+                                <span
+                                  className="tabular ml-auto text-xs text-muted-foreground"
+                                  title={`Cherry-picked from the pull request that landed on ${job.sourceBranch}, the nearest earlier stage of this version`}
+                                >
+                                  from {job.sourceBranch.replace(/^release\//, '')}
+                                </span>
+                              )}
                             </label>
                           </li>
                         );

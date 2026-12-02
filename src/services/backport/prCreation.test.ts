@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  clampDescription,
   renderTemplate,
   reviewersToCopy,
   stripExistingVersionTag,
@@ -8,6 +9,7 @@ import {
   type TemplateVars,
 } from './prCreation';
 import type { AdoPullRequest } from '@/types/ado/schemas';
+import { PR_DESCRIPTION_MAX_LENGTH } from '@/lib/validation/settings';
 
 const vars: TemplateVars = {
   prId: 369344,
@@ -38,6 +40,43 @@ describe('renderTemplate', () => {
 
   it('substitutes every occurrence', () => {
     expect(renderTemplate('{prId}-{prId}', vars)).toBe('369344-369344');
+  });
+});
+
+/**
+ * Azure DevOps rejects a description over 4000 characters, and the branch is
+ * already pushed by the time the create call runs, so an over-long
+ * description has to be cut rather than allowed to fail the request.
+ */
+describe('clampDescription', () => {
+  it('leaves a description within the limit untouched', () => {
+    const text = 'Cherry picked from !369344.';
+    expect(clampDescription(text)).toBe(text);
+  });
+
+  it('leaves a description exactly at the limit untouched', () => {
+    const text = 'x'.repeat(PR_DESCRIPTION_MAX_LENGTH);
+    expect(clampDescription(text)).toBe(text);
+  });
+
+  it('cuts to within the limit and says it did', () => {
+    const result = clampDescription('y'.repeat(PR_DESCRIPTION_MAX_LENGTH + 500));
+
+    expect(result.length).toBeLessThanOrEqual(PR_DESCRIPTION_MAX_LENGTH);
+    expect(result).toContain('truncated');
+  });
+
+  it('cuts on a line boundary so a markdown item is not left half-written', () => {
+    const lines = Array.from({ length: 200 }, (_, index) => `- [X] checklist item ${index}`);
+    const result = clampDescription(lines.join('\n'));
+
+    expect(result.length).toBeLessThanOrEqual(PR_DESCRIPTION_MAX_LENGTH);
+    const body = result.split('\n\n_Description')[0];
+    expect(body.split('\n').at(-1)).toMatch(/^- \[X\] checklist item \d+$/);
+  });
+
+  it('still fits when the limit leaves no room for the notice', () => {
+    expect(clampDescription('z'.repeat(100), 10)).toHaveLength(10);
   });
 });
 

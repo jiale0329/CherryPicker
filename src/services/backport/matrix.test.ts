@@ -33,6 +33,11 @@ function cell(spec: CellSpec): MatrixCell {
     actionable: false,
     isOrigin: spec.isOrigin ?? false,
     expected: spec.expected ?? true,
+    pickFromPullRequestId: 1842,
+    pickFromBranch: 'release/26.2.1.PRE',
+    pickFromCommitSha: 'abc1234567',
+    pickFromIsOrigin: true,
+    pickFromReason: 'origin',
   };
 }
 
