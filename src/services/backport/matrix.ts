@@ -12,7 +12,11 @@ import {
   ROW_CATEGORIES,
   type RowCategory,
 } from '@/types/backport/category';
-import { chooseCherryPickSource } from '@/services/backport/sourceSelection';
+import {
+  backMergeSourceFor,
+  chooseCherryPickSource,
+  isBackMergeTarget,
+} from '@/services/backport/sourceSelection';
 import { describeStatus, isBackportStatus, type MatrixCellStatus } from '@/types/backport/status';
 
 /**
@@ -316,14 +320,24 @@ export async function buildMatrix(options: BuildMatrixOptions): Promise<MatrixRe
 
     const existing = options.existingBranchesByRepo.get(repo.adoRepositoryId) ?? new Set<string>();
 
-    const completed = prs.filter((pr) => pr.status === 'completed');
+    /*
+     * A fix is defined by its pull requests into release branches. A pull
+     * request into a back-merge target (develop) is evidence for that cell and
+     * nothing more: develop receives plenty of unrelated work, and treating one
+     * of those pull requests as a fix of its own would put a row on the
+     * dashboard for it, with develop as its "origin".
+     */
+    const releasePrs = prs.filter((pr) => !isBackMergeTarget(pr.targetBranch));
+    if (releasePrs.length === 0) continue;
+
+    const completed = releasePrs.filter((pr) => pr.status === 'completed');
     const originPr =
-      [...(completed.length > 0 ? completed : prs)].sort((a, b) => {
+      [...(completed.length > 0 ? completed : releasePrs)].sort((a, b) => {
         const orderA = branchOrder.get(a.targetBranch) ?? Number.MAX_SAFE_INTEGER;
         const orderB = branchOrder.get(b.targetBranch) ?? Number.MAX_SAFE_INTEGER;
         if (orderA !== orderB) return orderA - orderB;
         return (a.closedAt?.getTime() ?? 0) - (b.closedAt?.getTime() ?? 0);
-      })[0] ?? prs[0];
+      })[0] ?? releasePrs[0];
 
     const originOrder = branchOrder.get(originPr.targetBranch) ?? 0;
 
@@ -342,7 +356,12 @@ export async function buildMatrix(options: BuildMatrixOptions): Promise<MatrixRe
     const cells = columns.map<MatrixCell>((column) => {
       const branchExists = existing.has(column.branchName);
       const isOrigin = column.branchName === originPr.targetBranch;
-      const expected = branchExists && (isOrigin || column.sortOrder > originOrder);
+      // A back-merge is picked from the release candidate, so a repository
+      // without that release has nothing to back-merge and the cell is inert.
+      const backMergeFrom = backMergeSourceFor(column.branchName);
+      const sourceReleaseExists = backMergeFrom === undefined || existing.has(backMergeFrom);
+      const expected =
+        branchExists && sourceReleaseExists && (isOrigin || column.sortOrder > originOrder);
 
       const source = chooseCherryPickSource({
         targetBranch: column.branchName,
@@ -368,7 +387,7 @@ export async function buildMatrix(options: BuildMatrixOptions): Promise<MatrixRe
           ...pickFrom,
           branchName: column.branchName,
           status: 'UNAVAILABLE',
-          label: branchExists ? 'Before origin' : 'No branch',
+          label: !branchExists || !sourceReleaseExists ? 'No branch' : 'Before origin',
           colorVar: 'status-unavailable',
           confidence: 'definitive',
           likelyAlreadyPresent: false,
@@ -376,9 +395,11 @@ export async function buildMatrix(options: BuildMatrixOptions): Promise<MatrixRe
             {
               source: 'execution-record',
               confidence: 'definitive',
-              detail: branchExists
-                ? `Precedes the origin (${originPr.targetBranch}); no backport expected.`
-                : `${column.branchName} does not exist in ${repo.name}.`,
+              detail: !branchExists
+                ? `${column.branchName} does not exist in ${repo.name}.`
+                : !sourceReleaseExists
+                  ? `${backMergeFrom} does not exist in ${repo.name}, so there is nothing to back-merge.`
+                  : `Precedes the origin (${originPr.targetBranch}); no backport expected.`,
             },
           ],
           actionable: false,
@@ -436,7 +457,9 @@ export async function buildMatrix(options: BuildMatrixOptions): Promise<MatrixRe
         likelyAlreadyPresent: resolution.likelyAlreadyPresent,
         targetPrId: resolution.targetPrId,
         evidence: resolution.evidence,
-        actionable: !isOrigin && isActionableCell(resolution.status),
+        // `source.ready` is false only for a back-merge whose release candidate
+        // pull request has not been completed yet.
+        actionable: !isOrigin && source.ready && isActionableCell(resolution.status),
         isOrigin,
         expected: true,
       };

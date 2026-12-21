@@ -17,7 +17,11 @@ import {
   completeJob,
   statusForOutcome,
 } from '@/services/backport/jobStore';
-import { createBackportPullRequest } from '@/services/backport/prCreation';
+import {
+  BACKMERGE_PR_TITLE_TEMPLATE,
+  createBackportPullRequest,
+} from '@/services/backport/prCreation';
+import { isBackMergeTarget } from '@/services/backport/sourceSelection';
 import { cherryPickArgs, planCherryPick, type CherryPickPlan } from '@/services/backport/planner';
 import { checkForDuplicate, type DuplicateCheck } from '@/services/git/duplicate';
 import { Git } from '@/services/git/gitExec';
@@ -231,12 +235,21 @@ export async function runBackport(input: RunBackportInput): Promise<BackportRepo
     report.plan = planResult.plan;
     steps.push({ step: 'plan', ok: true, detail: planResult.plan.rationale });
 
-    report.backportBranch = buildBackportBranchName(config.backportBranchTemplate, {
+    const backMerge = isBackMergeTarget(input.targetBranch);
+
+    const branchName = buildBackportBranchName(config.backportBranchTemplate, {
       prId: pr.pullRequestId,
       targetBranch: input.targetBranch,
       workItemId: workItemKey,
       title: pr.title,
     });
+    // The template's `-on-release-{target}` reads wrongly for develop, which is
+    // not a release. The team's existing back-merge branches end `-on-develop`.
+    const releaseSuffix = `-on-release-${input.targetBranch}`;
+    report.backportBranch =
+      backMerge && branchName.endsWith(releaseSuffix)
+        ? `${branchName.slice(0, -releaseSuffix.length)}-on-${input.targetBranch}`
+        : branchName;
 
     /*
      * Only real executions are recorded.
@@ -434,7 +447,7 @@ export async function runBackport(input: RunBackportInput): Promise<BackportRepo
         pickSha: planResult.plan.commitShas[0],
         workItemIds: report.workItemIds,
         templates: {
-          title: config.prTitleTemplate,
+          title: backMerge ? BACKMERGE_PR_TITLE_TEMPLATE : config.prTitleTemplate,
           description: config.prDescriptionTemplate,
         },
         reviewers: {

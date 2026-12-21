@@ -67,8 +67,16 @@ export async function createWorktree(options: CreateWorktreeOptions): Promise<Wo
 
   log.debug('creating worktree', { path: worktreePath, branch: options.branch, startRef });
 
+  /*
+   * --no-track: without it, git writes `branch.<name>.remote/merge` into the
+   * mirror's shared `config` file, because the start point is a branch. Jobs
+   * for the same repository run concurrently against one mirror, so two of
+   * them collided on `config.lock` ("could not lock config file config: File
+   * exists") and one failed. Nothing here needs tracking info: the push below
+   * names its destination explicitly (`HEAD:refs/heads/<branch>`).
+   */
   await options.git.run(
-    ['worktree', 'add', '-b', options.branch, worktreePath, startRef],
+    ['worktree', 'add', '--no-track', '-b', options.branch, worktreePath, startRef],
     {
       cwd: options.mirrorPath,
       committer: options.committer,

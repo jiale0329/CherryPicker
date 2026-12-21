@@ -108,18 +108,146 @@ describe('chooseCherryPickSource', () => {
   });
 
   it('falls back to the origin when the version has no earlier stage', () => {
-    // 26.2.2 and 26.12 each contribute a single column, so there is nothing
-    // nearer than the origin to pick from.
-    for (const target of ['release/26.2.2.0', 'release/26.12.1.RC']) {
-      const choice = choose(target, [
+    // 26.2.2 contributes a single column, so there is nothing nearer than the
+    // origin to pick from.
+    const choice = choose('release/26.2.2.0', [
+      landed(369343, 'release/26.2.1.PRE', 'aaaaaaaaaa'),
+      landed(384961, 'release/26.5.1.PRE', 'bbbbbbbbbb'),
+    ]);
+
+    expect(choice.pullRequestId).toBe(369343);
+    expect(choice.isOrigin).toBe(true);
+    expect(choice.reason).toContain('first stage');
+  });
+
+  describe('develop, which is back-merged from 26.12.1.RC', () => {
+    it('takes the pull request that landed on 26.12.1.RC', () => {
+      const choice = choose('develop', [
+        landed(369343, 'release/26.2.1.PRE', 'aaaaaaaaaa'),
+        landed(387113, 'release/26.8.1.PRE', 'cccccccccc'),
+        landed(390051, 'release/26.12.1.RC', 'rrrrrrrrrr'),
+      ]);
+
+      expect(choice.pullRequestId).toBe(390051);
+      expect(choice.branchName).toBe('release/26.12.1.RC');
+      expect(choice.commitSha).toBe('rrrrrrrrrr');
+      expect(choice.isOrigin).toBe(false);
+      expect(choice.ready).toBe(true);
+    });
+
+    it('waits while the 26.12.1.RC pull request is still open', () => {
+      const choice = choose('develop', [
+        landed(369343, 'release/26.2.1.PRE', 'aaaaaaaaaa'),
+        open(390051, 'release/26.12.1.RC'),
+      ]);
+
+      expect(choice.ready).toBe(false);
+      expect(choice.reason).toContain('Waiting');
+    });
+
+    it('does not fall back to the origin when nothing reached 26.12.1.RC', () => {
+      // Unlike an ordinary target. Picking an old release's diff into develop
+      // would reapply a change written against a much older tree.
+      const choice = choose('develop', [landed(369343, 'release/26.2.1.PRE', 'aaaaaaaaaa')]);
+
+      expect(choice.ready).toBe(false);
+    });
+
+    it('uses the origin when the fix began on 26.12.1.RC', () => {
+      const choice = chooseCherryPickSource({
+        targetBranch: 'develop',
+        columns: COLUMNS,
+        origin: { pullRequestId: 700, branchName: 'release/26.12.1.RC', commitSha: 'hhhhhhhhhh' },
+        candidates: [landed(700, 'release/26.12.1.RC', 'hhhhhhhhhh')],
+      });
+
+      expect(choice.pullRequestId).toBe(700);
+      expect(choice.isOrigin).toBe(true);
+      expect(choice.ready).toBe(true);
+    });
+
+    it('takes the newest pull request when 26.12.1.RC received several', () => {
+      const choice = choose('develop', [
+        landed(369343, 'release/26.2.1.PRE', 'aaaaaaaaaa'),
+        landed(390051, 'release/26.12.1.RC', 'oldoldoldo'),
+        landed(390099, 'release/26.12.1.RC', 'newnewnewn'),
+      ]);
+
+      expect(choice.pullRequestId).toBe(390099);
+    });
+
+    it('ignores a pull request already merged into develop itself', () => {
+      const choice = choose('develop', [
+        landed(369343, 'release/26.2.1.PRE', 'aaaaaaaaaa'),
+        landed(390051, 'release/26.12.1.RC', 'rrrrrrrrrr'),
+        landed(390500, 'develop', 'ddddddddd0'),
+      ]);
+
+      expect(choice.pullRequestId).toBe(390051);
+    });
+
+    it('is ready for every ordinary target', () => {
+      for (const target of COLUMNS.slice(1).map((column) => column.branchName)) {
+        expect(choose(target, [landed(369343, 'release/26.2.1.PRE', 'aaaaaaaaaa')]).ready).toBe(
+          true,
+        );
+      }
+    });
+  });
+
+  describe('26.12.1.RC, which has no PRE of its own and is picked from 26.8.1.PRE', () => {
+    it('takes the pull request that landed on 26.8.1.PRE', () => {
+      const choice = choose('release/26.12.1.RC', [
         landed(369343, 'release/26.2.1.PRE', 'aaaaaaaaaa'),
         landed(384961, 'release/26.5.1.PRE', 'bbbbbbbbbb'),
+        landed(387113, 'release/26.8.1.PRE', 'cccccccccc'),
+        landed(387114, 'release/26.8.1.0', 'dddddddddd'),
+      ]);
+
+      expect(choice.pullRequestId).toBe(387113);
+      expect(choice.branchName).toBe('release/26.8.1.PRE');
+      expect(choice.commitSha).toBe('cccccccccc');
+      expect(choice.isOrigin).toBe(false);
+    });
+
+    it('falls back to the origin while the 26.8.1.PRE pull request is still open', () => {
+      const choice = choose('release/26.12.1.RC', [
+        landed(369343, 'release/26.2.1.PRE', 'aaaaaaaaaa'),
+        open(387113, 'release/26.8.1.PRE'),
       ]);
 
       expect(choice.pullRequestId).toBe(369343);
       expect(choice.isOrigin).toBe(true);
-      expect(choice.reason).toContain('first stage');
-    }
+      expect(choice.reason).toContain('release/26.8.1.PRE');
+    });
+
+    it('falls back to the origin when the fix never went through 26.8.1.PRE', () => {
+      const choice = chooseCherryPickSource({
+        targetBranch: 'release/26.12.1.RC',
+        columns: COLUMNS,
+        // Began on 26.8.1.0, which is newer than 26.8.1.PRE.
+        origin: { pullRequestId: 500, branchName: 'release/26.8.1.0', commitSha: 'eeeeeeeeee' },
+        candidates: [landed(500, 'release/26.8.1.0', 'eeeeeeeeee')],
+      });
+
+      expect(choice.pullRequestId).toBe(500);
+      expect(choice.isOrigin).toBe(true);
+    });
+
+    it('uses the origin when the fix itself began on 26.8.1.PRE', () => {
+      const choice = chooseCherryPickSource({
+        targetBranch: 'release/26.12.1.RC',
+        columns: COLUMNS,
+        origin: { pullRequestId: 600, branchName: 'release/26.8.1.PRE', commitSha: 'ffffffffff' },
+        candidates: [
+          landed(600, 'release/26.8.1.PRE', 'ffffffffff'),
+          landed(601, 'release/26.8.1.PRE', 'gggggggggg'),
+        ],
+      });
+
+      expect(choice.pullRequestId).toBe(600);
+      expect(choice.isOrigin).toBe(true);
+    });
   });
 
   it('does not cross versions: 26.5.1.0 ignores a landed 26.2.1.0', () => {

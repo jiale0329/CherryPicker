@@ -6,6 +6,7 @@ import { getBranchIndex } from '@/services/ado/repositories';
 import { syncBackportPullRequests } from '@/services/ado/backportPrSync';
 import { syncWorkItems } from '@/services/ado/workItems';
 import { isIndividualApproval, parseWorkItemKey } from '@/services/backport/correlation';
+import { isBackMergeTarget } from '@/services/backport/sourceSelection';
 import type { AdoPullRequest } from '@/types/ado/schemas';
 
 const log = createLogger('ado-sync');
@@ -61,6 +62,16 @@ export async function syncRepository(repositoryName: string): Promise<SyncResult
   const workItemIds = new Set<number>();
 
   for (const branch of releaseBranches) {
+    /*
+     * develop is not swept. It receives every team's work, so listing its
+     * completed pull requests would mean thousands per repository on each
+     * Refresh, almost none of them a back-merge. The develop column is
+     * resolved from the pull requests this tool created (see
+     * backportPrSync.ts) and from the work-item-first fetch, which reads
+     * exactly the pull requests linked to a bug.
+     */
+    if (isBackMergeTarget(branch.branchName)) continue;
+
     if (!branchIndex.names.has(branch.branchName)) {
       // Expected: coverage is ragged across repositories.
       result.branchesMissing.push(branch.branchName);

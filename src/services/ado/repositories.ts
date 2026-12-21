@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import type { AdoClient } from '@/services/ado/client';
+import { BACKMERGE_SOURCES } from '@/services/backport/sourceSelection';
 import { adoListSchema, adoRefSchema, adoRepositorySchema } from '@/types/ado/schemas';
 import type { AdoRef, AdoRepository } from '@/types/ado/schemas';
 
@@ -54,14 +55,32 @@ export async function getBranchIndex(
   repositoryId: string,
   filter = 'heads/release/',
 ): Promise<BranchIndex> {
-  const refs = await listRefs(client, repositoryId, filter);
+  /*
+   * Back-merge targets (develop) are not under the release prefix, so they are
+   * looked up by name. `filter` is a prefix match, so the result is narrowed to
+   * the exact name: `heads/develop` also returns `develop-pgy` and the like.
+   * Only done for the default release listing, which is what the matrix and
+   * sync use.
+   */
+  const backMergeBranches = filter === 'heads/release/' ? Object.keys(BACKMERGE_SOURCES) : [];
+
+  const [refs, ...backMergeRefs] = await Promise.all([
+    listRefs(client, repositoryId, filter),
+    ...backMergeBranches.map((branch) => listRefs(client, repositoryId, `heads/${branch}`)),
+  ]);
+
   const names = new Set<string>();
   const tips = new Map<string, string>();
 
-  for (const ref of refs) {
+  const add = (ref: AdoRef) => {
     const name = ref.name.replace(/^refs\/heads\//, '');
     names.add(name);
     tips.set(name, ref.objectId);
+  };
+
+  for (const ref of refs) add(ref);
+  for (const ref of backMergeRefs.flat()) {
+    if (backMergeBranches.includes(ref.name.replace(/^refs\/heads\//, ''))) add(ref);
   }
 
   return { names, tips };

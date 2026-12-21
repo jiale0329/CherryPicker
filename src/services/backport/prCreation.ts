@@ -38,6 +38,17 @@ export interface TemplateVars {
   pickSha: string;
 }
 
+/**
+ * Title of a back-merge pull request into develop, e.g.
+ * `BackMerge | ui | Develop | stations-redirect: include manufacturing area id`.
+ *
+ * Fixed rather than a setting, unlike the backport title: it is a different
+ * kind of pull request with its own convention, and "Develop" is a label here,
+ * not a version derived from the branch. The description still comes from the
+ * configured description template, the same as for a backport.
+ */
+export const BACKMERGE_PR_TITLE_TEMPLATE = 'BackMerge | {repo} | Develop | {originalTitle}';
+
 /** Substitutes {placeholder} tokens. Unknown placeholders are left untouched. */
 export function renderTemplate(template: string, vars: TemplateVars): string {
   const lookup: Record<string, string | number> = { ...vars };

@@ -57,8 +57,9 @@ const DEFAULT_REPOSITORIES = [
  * PRE precedes .0 in 95% of cases.
  */
 const DEFAULT_RELEASE_BRANCHES = [
-  { branchName: 'release/26.2.1.PRE', versionLabel: '26.2', stageLabel: 'PRE', isDefaultSource: true },
-  { branchName: 'release/26.2.1.0', versionLabel: '26.2', stageLabel: '0', isDefaultSource: false },
+  // 26.2.1.PRE is gone (see RETIRED_RELEASE_BRANCHES), so 26.2.1.0 is now the
+  // oldest line and the default source.
+  { branchName: 'release/26.2.1.0', versionLabel: '26.2', stageLabel: '0', isDefaultSource: true },
   // A patch line of its own rather than a third stage of 26.2: grouping it
   // under the 26.2 header would read as "26.2 stage 2.0", which is not a stage.
   { branchName: 'release/26.2.2.0', versionLabel: '26.2.2', stageLabel: '0', isDefaultSource: false },
@@ -69,7 +70,23 @@ const DEFAULT_RELEASE_BRANCHES = [
   // 26.12 is the newest line, so it sorts last: 12 > 8 by release order, not
   // by string order.
   { branchName: 'release/26.12.1.RC', versionLabel: '26.12', stageLabel: 'RC', isDefaultSource: false },
+  // The back-merge column: fixes shipped on 26.12.1.RC are cherry-picked into
+  // develop. Last, because develop is downstream of every release. The labels
+  // are short on purpose; a column is only five rem wide. See
+  // BACKMERGE_SOURCES in sourceSelection.ts.
+  { branchName: 'develop', versionLabel: 'Back-merge', stageLabel: 'Develop', isDefaultSource: false },
 ] as const;
+
+/**
+ * Release branches that no longer exist as environments.
+ *
+ * Removed from existing databases rather than only left out of the list above,
+ * because ensureReleaseBranches only ever adds and updates: without this, an
+ * install that already has the column would keep showing it. Deleting the
+ * column does not touch cached pull requests or job history, which are keyed
+ * by branch name and are simply no longer matched to a column.
+ */
+const RETIRED_RELEASE_BRANCHES = ['release/26.2.1.PRE'] as const;
 
 /**
  * Registers the default release columns.
@@ -85,6 +102,11 @@ const DEFAULT_RELEASE_BRANCHES = [
  * stages are adjacent.
  */
 export async function ensureReleaseBranches(): Promise<void> {
+  const retired = await prisma.releaseBranchConfig.deleteMany({
+    where: { branchName: { in: [...RETIRED_RELEASE_BRANCHES] } },
+  });
+  if (retired.count > 0) log.info('removed retired release branches', { removed: retired.count });
+
   const known = new Set(
     (await prisma.releaseBranchConfig.findMany({ select: { branchName: true } })).map(
       (branch) => branch.branchName,

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  BACKMERGE_PR_TITLE_TEMPLATE,
   clampDescription,
   renderTemplate,
   reviewersToCopy,
@@ -20,6 +21,39 @@ const vars: TemplateVars = {
   originalTitle: 'wrong top level serial number',
   pickSha: '451c99f0fd56d4a0b088f51ce8dba848cf6e594b',
 };
+
+describe('BACKMERGE_PR_TITLE_TEMPLATE', () => {
+  // The source of a back-merge is the PR into 26.12.1.RC, whose title already
+  // carries the cherry-pick prefix and the release.
+  const backMergeVars = (title: string): TemplateVars => ({
+    ...vars,
+    repo: 'ui',
+    targetBranch: 'develop',
+    targetVersion: versionLabelFor('develop'),
+    originalTitle: stripExistingVersionTag(title),
+  });
+
+  it('produces the team back-merge title', () => {
+    const title =
+      'CherryPick | ui | 26.12.1.RC | stations-redirect: include manufacturing area id in legacy station URL';
+
+    expect(renderTemplate(BACKMERGE_PR_TITLE_TEMPLATE, backMergeVars(title))).toBe(
+      'BackMerge | ui | Develop | stations-redirect: include manufacturing area id in legacy station URL',
+    );
+  });
+
+  it('does not double the prefix when the source title has none', () => {
+    expect(
+      renderTemplate(BACKMERGE_PR_TITLE_TEMPLATE, backMergeVars('stations-redirect: fix url')),
+    ).toBe('BackMerge | ui | Develop | stations-redirect: fix url');
+  });
+
+  it('uses "Develop" as written, not the lower-case branch name', () => {
+    expect(renderTemplate(BACKMERGE_PR_TITLE_TEMPLATE, backMergeVars('x | y | z'))).toContain(
+      '| Develop |',
+    );
+  });
+});
 
 describe('renderTemplate', () => {
   it('fills the documented placeholders', () => {
