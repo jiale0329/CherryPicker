@@ -195,7 +195,13 @@ describe('chooseCherryPickSource', () => {
     });
   });
 
-  describe('26.12.1.RC, which has no PRE of its own and is picked from 26.8.1.PRE', () => {
+  /*
+   * 26.12.1.PRE is a configured column, but the branch has not been cut in any
+   * repository, so no fix can have a pull request on it. These cases use a
+   * column set without it, which is the shape that matters while that is true:
+   * the configured fallback has to carry 26.12.
+   */
+  describe('26.12.1.RC, while 26.12 has no PRE carrying fixes', () => {
     it('takes the pull request that landed on 26.8.1.PRE', () => {
       const choice = choose('release/26.12.1.RC', [
         landed(369343, 'release/26.2.1.PRE', 'aaaaaaaaaa'),
@@ -247,6 +253,53 @@ describe('chooseCherryPickSource', () => {
 
       expect(choice.pullRequestId).toBe(600);
       expect(choice.isOrigin).toBe(true);
+    });
+  });
+
+  /*
+   * The handover. Once 26.12.1.PRE starts carrying fixes, it must win over the
+   * configured fallback with no code change: an entry that has to be deleted
+   * by hand on a date nobody has written down is an entry that stays wrong.
+   */
+  describe('26.12.1.RC, once its own PRE carries the fix', () => {
+    const withPre: StageColumn[] = [
+      ...COLUMNS.filter((column) => column.versionLabel !== '26.12'),
+      { branchName: 'release/26.12.1.PRE', versionLabel: '26.12', sortOrder: 7 },
+      { branchName: 'release/26.12.1.RC', versionLabel: '26.12', sortOrder: 8 },
+    ];
+
+    const chooseWithPre = (candidates: SourceCandidate[]) =>
+      chooseCherryPickSource({
+        targetBranch: 'release/26.12.1.RC',
+        columns: withPre,
+        origin: ORIGIN,
+        candidates,
+      });
+
+    it('prefers its own PRE over the configured fallback', () => {
+      const choice = chooseWithPre([
+        landed(387113, 'release/26.8.1.PRE', 'cccccccccc'),
+        landed(392800, 'release/26.12.1.PRE', 'pppppppppp'),
+      ]);
+
+      expect(choice.pullRequestId).toBe(392800);
+      expect(choice.branchName).toBe('release/26.12.1.PRE');
+      expect(choice.reason).toContain('nearest earlier stage');
+    });
+
+    it('still uses the fallback while its own PRE has nothing', () => {
+      const choice = chooseWithPre([landed(387113, 'release/26.8.1.PRE', 'cccccccccc')]);
+
+      expect(choice.pullRequestId).toBe(387113);
+      expect(choice.branchName).toBe('release/26.8.1.PRE');
+      expect(choice.reason).toContain('configured fallback');
+    });
+
+    it('falls back to the origin when neither has it', () => {
+      const choice = chooseWithPre([landed(369343, 'release/26.2.1.PRE', 'aaaaaaaaaa')]);
+
+      expect(choice.isOrigin).toBe(true);
+      expect(choice.reason).toContain('release/26.8.1.PRE');
     });
   });
 

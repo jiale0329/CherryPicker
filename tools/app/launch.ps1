@@ -16,6 +16,19 @@
 [CmdletBinding()]
 param(
     [int]$Port = 3000,
+
+    <#
+        Which browser hosts the window.
+
+        Not cosmetic: work items open as `target="_blank"` links, so they land
+        in a tab of whatever browser the dashboard is running in rather than in
+        the Windows default browser. Chrome is the default here for that
+        reason. 'default' hands the URL to Windows and gives up the
+        frameless window.
+    #>
+    [ValidateSet('chrome', 'edge', 'default')]
+    [string]$Browser = 'chrome',
+
     # How long the server gets to answer before we assume something is wrong.
     # A cold start on this machine takes a few seconds; the ceiling is for a
     # first run after a rebuild.
@@ -107,26 +120,64 @@ function Wait-ForHealth([int]$Seconds) {
     return $false
 }
 
-function Open-AppWindow {
-    # Application mode gives a window with no address bar or tab strip, which
-    # is the whole point of the icon. Falls back to a normal browser tab.
-    $browsers = @(
-        (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'),
-        (Join-Path $env:ProgramFiles 'Microsoft\Edge\Application\msedge.exe'),
-        (Join-Path ${env:ProgramFiles(x86)} 'Google\Chrome\Application\chrome.exe'),
-        (Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe')
-    )
+<#
+    Finds the browser to host the window.
 
-    foreach ($browser in $browsers) {
-        if (Test-Path $browser) {
-            Start-Process -FilePath $browser -ArgumentList "--app=$dashboardUrl"
-            Write-Log "opened $dashboardUrl in $(Split-Path $browser -Leaf)"
-            return
+    Which browser this is decides more than the window frame: a work item
+    opened from the grid is a `target="_blank"` link, so it opens a tab in
+    whatever browser the dashboard itself is running in, regardless of the
+    Windows default browser. Chrome first, therefore, because that is where the
+    bug items are wanted.
+
+    Both machine-wide and per-user install locations are checked; a locked-down
+    machine often has the per-user one under LOCALAPPDATA.
+#>
+function Get-BrowserPath([string]$Preferred) {
+    $locations = @{
+        chrome = @(
+            (Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe'),
+            (Join-Path ${env:ProgramFiles(x86)} 'Google\Chrome\Application\chrome.exe'),
+            (Join-Path $env:LOCALAPPDATA 'Google\Chrome\Application\chrome.exe')
+        )
+        edge = @(
+            (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'),
+            (Join-Path $env:ProgramFiles 'Microsoft\Edge\Application\msedge.exe'),
+            (Join-Path $env:LOCALAPPDATA 'Microsoft\Edge\Application\msedge.exe')
+        )
+    }
+
+    # The preferred browser, then the other one, so a missing Chrome still
+    # gets a window rather than nothing.
+    $order = if ($Preferred -eq 'edge') { @('edge', 'chrome') } else { @('chrome', 'edge') }
+
+    foreach ($name in $order) {
+        foreach ($path in $locations[$name]) {
+            if ($path -and (Test-Path $path)) { return $path }
         }
     }
 
+    return $null
+}
+
+function Open-AppWindow {
+    if ($Browser -eq 'default') {
+        Start-Process $dashboardUrl
+        Write-Log "opened $dashboardUrl in the default browser"
+        return
+    }
+
+    $browserPath = Get-BrowserPath $Browser
+
+    if ($browserPath) {
+        # Application mode: a window with no address bar or tab strip, which is
+        # the point of the icon.
+        Start-Process -FilePath $browserPath -ArgumentList "--app=$dashboardUrl"
+        Write-Log "opened $dashboardUrl in $(Split-Path $browserPath -Leaf)"
+        return
+    }
+
     Start-Process $dashboardUrl
-    Write-Log "opened $dashboardUrl in the default browser"
+    Write-Log "neither Chrome nor Edge found; opened $dashboardUrl in the default browser"
 }
 
 # --- already running? ------------------------------------------------------

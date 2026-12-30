@@ -63,12 +63,19 @@ const DEFAULT_RELEASE_BRANCHES = [
   // A patch line of its own rather than a third stage of 26.2: grouping it
   // under the 26.2 header would read as "26.2 stage 2.0", which is not a stage.
   { branchName: 'release/26.2.2.0', versionLabel: '26.2.2', stageLabel: '0', isDefaultSource: false },
-  { branchName: 'release/26.5.1.PRE', versionLabel: '26.5', stageLabel: 'PRE', isDefaultSource: false },
+  // 26.5 is down to a single stage now that its PRE is retired, so a 26.5.1.0
+  // backport comes from the fix's origin rather than from a 26.5 PRE.
   { branchName: 'release/26.5.1.0', versionLabel: '26.5', stageLabel: '0', isDefaultSource: false },
   { branchName: 'release/26.8.1.PRE', versionLabel: '26.8', stageLabel: 'PRE', isDefaultSource: false },
   { branchName: 'release/26.8.1.0', versionLabel: '26.8', stageLabel: '0', isDefaultSource: false },
+  // Its own line rather than a third stage of 26.8, for the same reason as
+  // 26.2.2: "26.8 stage 2.PRE" is not a stage.
+  { branchName: 'release/26.8.2.PRE', versionLabel: '26.8.2', stageLabel: 'PRE', isDefaultSource: false },
   // 26.12 is the newest line, so it sorts last: 12 > 8 by release order, not
-  // by string order.
+  // by string order. PRE precedes RC, which makes RC's pick source its own
+  // PRE - see FALLBACK_SOURCE_BRANCHES for what happens until that branch is
+  // actually cut.
+  { branchName: 'release/26.12.1.PRE', versionLabel: '26.12', stageLabel: 'PRE', isDefaultSource: false },
   { branchName: 'release/26.12.1.RC', versionLabel: '26.12', stageLabel: 'RC', isDefaultSource: false },
   // The back-merge column: fixes shipped on 26.12.1.RC are cherry-picked into
   // develop. Last, because develop is downstream of every release. The labels
@@ -86,7 +93,14 @@ const DEFAULT_RELEASE_BRANCHES = [
  * column does not touch cached pull requests or job history, which are keyed
  * by branch name and are simply no longer matched to a column.
  */
-const RETIRED_RELEASE_BRANCHES = ['release/26.2.1.PRE'] as const;
+const RETIRED_RELEASE_BRANCHES = [
+  'release/26.2.1.PRE',
+  // Still present in Azure DevOps, but no longer taking fixes, so it is not a
+  // backport target. Dropping the column also changes where fixes that began
+  // there appear to originate: the earliest *configured* branch with a
+  // completed pull request becomes the origin, which for those is 26.5.1.0.
+  'release/26.5.1.PRE',
+] as const;
 
 /**
  * Registers the default release columns.

@@ -25,6 +25,19 @@ That creates:
 Another port: `Install-Shortcuts.ps1 -Port 3200`. Remove everything:
 `Install-Shortcuts.ps1 -Uninstall`.
 
+## Which browser
+
+The window opens in **Chrome**, falling back to Edge if Chrome is not
+installed. This is not cosmetic: a work item opened from the grid is a
+`target="_blank"` link, so it opens a tab in whatever browser is hosting the
+dashboard, not in the Windows default browser. Picking the host browser is
+what decides where bug items land.
+
+To change it, edit the `$Browser` default in `launch.ps1`
+(`chrome`, `edge` or `default`), or pass `-Browser edge` when calling it
+directly. `default` hands the URL to Windows and gives up the frameless
+window.
+
 ## Daily use
 
 Double-click the icon. Closing the window leaves the server running, so the

@@ -27,17 +27,23 @@
  */
 
 /**
- * Targets that are picked from a named release instead of an earlier stage of
- * their own version.
+ * A named release to fall back to when a target's own version has nothing to
+ * offer, tried after the earlier stages of that version and before the origin.
  *
- * 26.12.1.RC is the newest line and has no PRE of its own yet, so for now it is
- * picked from 26.8.1.PRE. The same fallbacks apply as for any other source: if
- * the fix has no completed pull request on that release (it began later, or
- * the branch does not exist in the repository), the origin is used. Remove the
- * entry once 26.12 gets a PRE column, and the stage rule takes over.
+ * 26.12 is the newest line. Its PRE column exists but the branch has not been
+ * cut in any repository yet, so no fix can have a pull request on it, and
+ * until that changes a 26.12.1.RC backport is better taken from 26.8.1.PRE -
+ * the line it is branched from - than from an origin that may be three
+ * versions older.
+ *
+ * Ordered *after* the stage rule rather than replacing it, so this corrects
+ * itself: the day a fix lands on 26.12.1.PRE, that becomes the source and this
+ * entry stops being consulted. No edit required, which matters because the
+ * previous arrangement needed one and would have been forgotten.
  */
-export const FIXED_SOURCE_BRANCHES: Readonly<Record<string, string>> = {
+export const FALLBACK_SOURCE_BRANCHES: Readonly<Record<string, string>> = {
   'release/26.12.1.RC': 'release/26.8.1.PRE',
+  'release/26.12.1.PRE': 'release/26.8.1.PRE',
 };
 
 /**
@@ -168,18 +174,22 @@ export function chooseCherryPickSource(input: {
     return fromOrigin(`${targetBranch} is not a configured release column.`);
   }
 
-  const fixedSource = FIXED_SOURCE_BRANCHES[targetBranch];
+  const fallbackSource = FALLBACK_SOURCE_BRANCHES[targetBranch];
 
   // Nearest first, so a version with three stages steps through them one at a
-  // time instead of jumping back to the first.
-  const earlierStages: { branchName: string }[] = fixedSource
-    ? [{ branchName: fixedSource }]
-    : columns
-      .filter(
-        (column) =>
-          column.versionLabel === target.versionLabel && column.sortOrder < target.sortOrder,
-      )
-      .sort((a, b) => b.sortOrder - a.sortOrder);
+  // time instead of jumping back to the first. The configured fallback goes
+  // last: it only applies when this version has nothing of its own yet.
+  const sameVersionStages = columns
+    .filter(
+      (column) =>
+        column.versionLabel === target.versionLabel && column.sortOrder < target.sortOrder,
+    )
+    .sort((a, b) => b.sortOrder - a.sortOrder)
+    .map((column) => ({ branchName: column.branchName }));
+
+  const earlierStages: { branchName: string }[] = fallbackSource
+    ? [...sameVersionStages, { branchName: fallbackSource }]
+    : sameVersionStages;
 
   if (earlierStages.length === 0) {
     return fromOrigin(
@@ -217,19 +227,21 @@ export function chooseCherryPickSource(input: {
       commitSha: chosen.commitSha,
       isOrigin: false,
       ready: true,
-      reason: fixedSource
-        ? `Picking from !${chosen.pullRequestId} on ${stage.branchName}, the configured source ` +
-          `for ${targetBranch}, rather than from the origin on ${origin.branchName}.`
-        : `Picking from !${chosen.pullRequestId} on ${stage.branchName}, the nearest earlier ` +
+      reason:
+        stage.branchName === fallbackSource
+          ? `Picking from !${chosen.pullRequestId} on ${stage.branchName}, the configured ` +
+          `fallback for ${targetBranch} while ${target.versionLabel} has nothing of its own, ` +
+          `rather than from the origin on ${origin.branchName}.`
+          : `Picking from !${chosen.pullRequestId} on ${stage.branchName}, the nearest earlier ` +
           `stage of ${target.versionLabel}, rather than from the origin on ${origin.branchName}.`,
     };
   }
 
   return fromOrigin(
-    fixedSource
-      ? `No completed pull request on ${fixedSource} yet, so the fix comes from its ` +
-        `origin on ${origin.branchName}.`
+    fallbackSource
+      ? `No completed pull request on an earlier stage of ${target.versionLabel} or on ` +
+      `${fallbackSource} yet, so the fix comes from its origin on ${origin.branchName}.`
       : `No completed pull request on an earlier stage of ${target.versionLabel} yet, ` +
-        `so the fix comes from its origin on ${origin.branchName}.`,
+      `so the fix comes from its origin on ${origin.branchName}.`,
   );
 }
